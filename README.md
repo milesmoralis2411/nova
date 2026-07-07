@@ -1,5 +1,7 @@
 # Nova — AI Website Builder
 
+**🔗 Live demo: [nova-lilac-two.vercel.app](https://nova-lilac-two.vercel.app)**
+
 Nova turns plain-English descriptions into complete, responsive React apps — with a live preview, real editable code you own, and a chat to refine every detail. Inspired by **Lovable**, **Bolt**, and **v0**.
 
 > **Status:** ✅ **All 5 phases complete.** Auth + dashboard, the AI builder (streaming code generation), a full IDE workspace (file explorer · Monaco · Sandpack live preview), version history with diffing & restore, one-click export, plus a command palette, keyboard shortcuts, and a unit-test suite.

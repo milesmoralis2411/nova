@@ -127,7 +127,15 @@ export function PreviewPanel({
               theme={resolvedTheme === "dark" ? "dark" : "light"}
               files={sandpackFiles}
               customSetup={{ dependencies: SANDPACK_DEPENDENCIES }}
-              options={{ recompileMode: "delayed", recompileDelay: 400 }}
+              // Tailwind is injected via `externalResources`, NOT a <script> in
+              // index.html — the Sandpack bundler ignores external script tags
+              // in the HTML shell, which left every preview unstyled. The
+              // pinned version avoids the cdn.tailwindcss.com → /3.4.17 redirect.
+              options={{
+                recompileMode: "delayed",
+                recompileDelay: 400,
+                externalResources: ["https://cdn.tailwindcss.com/3.4.17"],
+              }}
             >
               <SandpackPreview
                 ref={previewRef}

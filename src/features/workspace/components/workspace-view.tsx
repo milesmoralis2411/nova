@@ -40,38 +40,94 @@ export function WorkspaceView({
   const [input, setInput] = React.useState("");
   const [pendingPrompt, setPendingPrompt] = React.useState("");
   const [finalObject, setFinalObject] = React.useState<GenerationResult | null>(null);
+  const [saving, setSaving] = React.useState(false);
   const [genError, setGenError] = React.useState<{ prompt: string; message: string } | null>(null);
+
+  // The prompt for the in-flight turn and the message count before it started.
+  // Refs so the stable `onFinish` closure always reads current values, and so
+  // the "did the persisted turn land yet?" effect has a baseline to compare to.
+  const promptRef = React.useRef("");
+  const baselineCountRef = React.useRef(messages.length);
+
+  const finishTurn = React.useCallback(() => {
+    setPendingPrompt("");
+    setFinalObject(null);
+    setSaving(false);
+  }, []);
 
   const { object, isLoading, stop, generate } = useGeneration({
     projectId,
-    onFinish: (result) => {
-      setFinalObject(result ?? null);
-      // Reload persisted messages + files, then clear the overlay once they land.
-      router.refresh();
-      window.setTimeout(() => {
-        setPendingPrompt("");
-        setFinalObject(null);
-      }, 1500);
+    onFinish: async (result) => {
+      // A missing object means the model returned nothing that satisfied the
+      // schema — surface it as an error rather than silently saving nothing.
+      if (!result) {
+        setGenError({
+          prompt: promptRef.current,
+          message: humanizeGenerationError("The model returned an incomplete response."),
+        });
+        finishTurn();
+        return;
+      }
+      setFinalObject(result);
+      setSaving(true);
+      try {
+        // Persist through an awaited request. Only complete generations reach
+        // here, so aborted/partial apps are never saved.
+        const res = await fetch(`/api/projects/${projectId}/commit`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ prompt: promptRef.current, result }),
+        });
+        if (!res.ok) {
+          const body = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(body?.error ?? "Failed to save generation");
+        }
+        // Pull the freshly persisted messages + files. The overlay stays up
+        // until they actually land (see the effect below), so the chat never
+        // flashes empty between "streaming done" and "saved turn visible".
+        router.refresh();
+      } catch (err) {
+        setGenError({
+          prompt: promptRef.current,
+          message: humanizeGenerationError(err instanceof Error ? err.message : String(err)),
+        });
+        finishTurn();
+      }
     },
     onError: (err) => {
       // Keep the failed prompt visible with a clear reason instead of vanishing.
-      setGenError({ prompt: pendingPrompt, message: humanizeGenerationError(err.message) });
-      setPendingPrompt("");
-      setFinalObject(null);
+      setGenError({ prompt: promptRef.current, message: humanizeGenerationError(err.message) });
+      finishTurn();
     },
   });
+
+  // Once the refreshed server data includes the new turn, drop the overlay.
+  // A safety timeout guarantees the overlay never gets stuck if a refresh is
+  // somehow missed.
+  React.useEffect(() => {
+    if (!saving) return;
+    if (messages.length > baselineCountRef.current) {
+      finishTurn();
+      return;
+    }
+    const t = window.setTimeout(finishTurn, 8000);
+    return () => window.clearTimeout(t);
+  }, [saving, messages.length, finishTurn]);
 
   const submit = React.useCallback(
     (prompt?: string) => {
       const text = (prompt ?? input).trim();
-      if (!text || isLoading) return;
+      if (!text || isLoading || pendingPrompt) return;
       setGenError(null);
+      promptRef.current = text;
+      baselineCountRef.current = messages.length;
       setPendingPrompt(text);
       setFinalObject(null);
+      setSaving(false);
       setInput("");
       generate(text);
     },
-    [input, isLoading, generate],
+    [input, isLoading, pendingPrompt, messages.length, generate],
   );
 
   const retry = React.useCallback(() => {
@@ -93,8 +149,7 @@ export function WorkspaceView({
 
   function handleStop() {
     stop();
-    setPendingPrompt("");
-    setFinalObject(null);
+    finishTurn();
     toast.info("Generation stopped.");
   }
 
@@ -108,6 +163,7 @@ export function WorkspaceView({
   );
 
   const streaming = pendingPrompt.length > 0;
+  const busy = isLoading || saving;
   const streamObject = (isLoading ? object : finalObject) as Partial<GenerationResult> | undefined;
 
   // Signature changes whenever the server tree changes (after a generation),
@@ -135,7 +191,7 @@ export function WorkspaceView({
               onInputChange={setInput}
               onSubmit={submit}
               onStop={handleStop}
-              isGenerating={isLoading}
+              isGenerating={busy}
               streaming={streaming}
               streamPrompt={pendingPrompt}
               streamObject={streamObject}
@@ -145,7 +201,7 @@ export function WorkspaceView({
             />
           </div>
           <div className="min-h-0">
-            <BuilderPanel isGenerating={isLoading} onFixError={handleFixError} />
+            <BuilderPanel isGenerating={busy} onFixError={handleFixError} />
           </div>
         </div>
       </div>

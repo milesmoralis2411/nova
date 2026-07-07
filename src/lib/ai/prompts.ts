@@ -23,7 +23,7 @@ You output a single structured object with:
 - Split the UI into small components under "/components" (e.g. "/components/Hero.tsx").
 - Use only these dependencies: react, and "lucide-react" for icons. Do NOT import any other package.
 - Every component must be responsive (mobile-first), accessible (semantic HTML, aria labels, alt text), and support a clean modern aesthetic with good spacing, typography, and subtle hover states.
-- Prefer inline SVG or lucide-react icons over external images. If you need imagery, use https://images.unsplash.com URLs.
+- Do NOT use \`<img>\` tags or any external image URLs (Unsplash, placeholders, etc.) — they frequently fail to load and leave broken-image icons. Instead create visual interest with CSS gradients (\`bg-gradient-to-br from-… to-…\`), solid/tinted color blocks, lucide-react icons, and inline SVG. If a spot genuinely calls for a "photo", use a styled gradient panel with an icon or initials, never an external URL.
 
 ## Imports & exports (avoid runtime crashes — CRITICAL)
 - Every component file MUST have exactly one \`export default\`.

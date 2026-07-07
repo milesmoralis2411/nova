@@ -4,7 +4,6 @@ import { streamObject } from "ai";
 import { getCurrentUser } from "@/features/auth/queries";
 import { getProject } from "@/features/projects/queries";
 import { getProjectFiles } from "@/features/workspace/queries";
-import { applyGeneration } from "@/features/workspace/service";
 import { getModel } from "@/lib/ai/provider";
 import { mockGenerate } from "@/lib/ai/mock";
 import { buildUserPrompt, SYSTEM_PROMPT } from "@/lib/ai/prompts";
@@ -41,36 +40,32 @@ export async function POST(
   const fileContext = existingFiles.map((f) => ({ path: f.path, content: f.content }));
   const selected = getModel();
 
-  // ---- Offline / no-key path: deterministic mock, persisted the same way. ----
+  // ---- Offline / no-key path: deterministic mock. ----
+  // Persistence happens via the /commit endpoint, driven by the client once the
+  // full object is in hand — see the streaming path below for why.
   if (!selected) {
     const result = mockGenerate(prompt, fileContext);
-    await applyGeneration({ projectId, ownerId: user.id, prompt, result, model: null });
     return new Response(JSON.stringify(result), {
       headers: { "content-type": "application/json; charset=utf-8" },
     });
   }
 
   // ---- Streaming generation with the configured provider. ----
+  // We deliberately do NOT persist here. Writing in a background `onFinish`
+  // callback races the client's refresh (the UI reads the DB before the writes
+  // land) and, on serverless platforms, is killed once the response stream
+  // closes — so nothing saves in production. Instead the client commits the
+  // completed object to /commit, an awaited request that always finishes.
   const result = streamObject({
     model: selected.model,
     schema: generationSchema,
     system: SYSTEM_PROMPT,
     prompt: buildUserPrompt(prompt, fileContext),
     temperature: 0.7,
-    onFinish: async ({ object }) => {
-      if (!object) return; // schema validation failed; nothing to persist.
-      try {
-        await applyGeneration({
-          projectId,
-          ownerId: user.id,
-          prompt,
-          result: object,
-          model: selected.label,
-        });
-      } catch (error) {
-        console.error("applyGeneration failed:", error);
-      }
-    },
+    // Generous ceiling so a full multi-file app (plus the model's thinking
+    // tokens) never truncates mid-file, which previously produced apps that
+    // imported components that were never emitted.
+    maxTokens: 32768,
   });
 
   return result.toTextStreamResponse();
